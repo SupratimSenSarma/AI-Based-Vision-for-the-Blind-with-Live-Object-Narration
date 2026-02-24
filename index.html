@@ -1,213 +1,143 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-  <meta charset="UTF-8" />
-  <title>Blind Vision – Live Object Narration</title>
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+  <meta charset="UTF-8">
+  <title>Vision Blind Assistant</title>
   <style>
     body {
-      background-color: #121212;
+      margin: 0;
+      background: #111;
       color: white;
-      text-align: center;
       font-family: Arial, sans-serif;
+      text-align: center;
     }
-    canvas {
-      border: 2px solid #00ff00;
-      margin-top: 10px;
+
+    h1 {
+      margin-top: 20px;
+    }
+
+    video {
+      margin-top: 20px;
+      border-radius: 10px;
+      width: 60%;
+      max-width: 600px;
+      border: 3px solid #00ffcc;
+    }
+
+    #narrationBox {
+      margin-top: 20px;
+      font-size: 20px;
+      padding: 15px;
+      background: #222;
+      border-radius: 10px;
+      width: 60%;
+      max-width: 600px;
+      margin-left: auto;
+      margin-right: auto;
+      min-height: 50px;
+    }
+
+    button {
+      margin-top: 20px;
+      padding: 10px 20px;
+      font-size: 16px;
+      border-radius: 8px;
+      border: none;
+      background: #00ffcc;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: #00ccaa;
     }
   </style>
 </head>
-<body>
-  <h2>🧠 Blind Vision – Live Object Narration with Voice Commands</h2>
-  <p>The system is starting. Please allow camera and microphone access.<br>
-     Try saying: “What’s in front”, “What do you see”, or “What is the time”.</p>
 
-  <video id="webcam" autoplay playsinline width="640" height="480" style="display:none;"></video>
-  <canvas id="canvas" width="640" height="480"></canvas>
+<body>
+
+  <h1>Vision Blind Assistant</h1>
+
+  <video id="video" autoplay></video>
+  <br>
+  <button onclick="startDetection()">Start Detection</button>
+
+  <div id="narrationBox">Narration will appear here...</div>
 
   <script>
-    const video = document.getElementById('webcam');
-    const canvas = document.getElementById('canvas');
-    const ctx = canvas.getContext('2d');
 
-    let model;
-    let selectedVoice;
-    const spokenRecently = new Map();
-    const lang = 'en-IN';
+    let video = document.getElementById("video");
+    let narrationBox = document.getElementById("narrationBox");
+    let detecting = false;
 
-    const friendlyLabels = {
-      'person': 'person', 'car': 'car', 'bus': 'bus',
-      'traffic light': 'traffic signal', 'handbag': 'handbag or purse',
-      'tie': 'tie', 'suitcase': 'bag or suitcase', 'bottle': 'bottle',
-      'banana': 'banana fruit', 'apple': 'apple fruit', 'orange': 'orange fruit',
-      'broccoli': 'green vegetable broccoli', 'carrot': 'carrot vegetable',
-      'hot dog': 'hotdog food', 'pizza': 'pizza food', 'donut': 'donut snack',
-      'cake': 'cake dessert', 'sunglasses': 'sunglasses or shades',
-      'shirt': 'shirt', 'pants': 'pants or trousers'
-    };
-
-    async function loadVoices() {
-      return new Promise(resolve => {
-        let voices = speechSynthesis.getVoices();
-        if (voices.length) return resolve(voices);
-        speechSynthesis.onvoiceschanged = () => resolve(speechSynthesis.getVoices());
-      });
-    }
-
-    async function speak(text) {
-      if (!window.speechSynthesis) return;
-      if (!selectedVoice) {
-        const voices = await loadVoices();
-        selectedVoice = voices.find(v => v.lang === lang) || voices[0];
-      }
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.voice = selectedVoice;
-      utter.lang = selectedVoice.lang;
-      speechSynthesis.cancel();
-      speechSynthesis.speak(utter);
-    }
-
-    async function setupCamera() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
-          audio: true
-        });
+    
+    navigator.mediaDevices.getUserMedia({ video: true })
+      .then(stream => {
         video.srcObject = stream;
-        return new Promise(resolve => {
-          video.onloadedmetadata = () => resolve(video);
-        });
-      } catch (e) {
-        speak("Camera and microphone access is required. Please refresh and allow permissions.");
-        throw e;
-      }
-    }
-
-    function getFormattedTime() {
-      const now = new Date();
-      let hours = now.getHours();
-      const minutes = now.getMinutes();
-      const ampm = hours >= 12 ? 'PM' : 'AM';
-      hours = hours % 12 || 12;
-      const minStr = minutes < 10 ? '0' + minutes : minutes;
-      return `${hours}:${minStr} ${ampm}`;
-    }
-
-    function speakTimeEveryMinute() {
-      speak(`The time is ${getFormattedTime()}`);
-      setInterval(() => {
-        speak(`The time is ${getFormattedTime()}`);
-      }, 60000);
-    }
-
-    async function detectFrame() {
-      const predictions = await model.detect(video);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(video, 0, 0);
-
-      const now = Date.now();
-      predictions.forEach(pred => {
-        if (pred.score > 0.7) {
-          const [x, y, width, height] = pred.bbox;
-          ctx.strokeStyle = "red";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(x, y, width, height);
-          ctx.fillStyle = "red";
-          ctx.font = "16px Arial";
-          ctx.fillText(`${pred.class} (${Math.round(pred.score * 100)}%)`, x, y > 10 ? y - 5 : 10);
-
-          const label = friendlyLabels[pred.class] || pred.class;
-          if (!spokenRecently.has(label) || now - spokenRecently.get(label) > 5000) {
-            speak(`${label} detected`);
-            spokenRecently.set(label, now);
-          }
-        }
-      });
-
-      requestAnimationFrame(detectFrame);
-    }
-
-    async function describeSurroundingsOnce() {
-      const predictions = await model.detect(video);
-      const objectCounts = {};
-
-      predictions.forEach(pred => {
-        if (pred.score > 0.7) {
-          const label = friendlyLabels[pred.class] || pred.class;
-          objectCounts[label] = (objectCounts[label] || 0) + 1;
-        }
-      });
-
-      const entries = Object.entries(objectCounts);
-      if (entries.length > 0) {
-        const summary = entries.map(([label, count]) => `${count} ${label}${count > 1 ? 's' : ''}`).join(', ');
-        speak(`I see ${summary}`);
-      } else {
-        speak("I don't see any known objects.");
-      }
-    }
-
-    function startVoiceRecognition() {
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRecognition) {
-        speak("Voice recognition is not supported in this browser.");
-        return;
-      }
-
-      const recognition = new SpeechRecognition();
-      recognition.lang = lang;
-      recognition.interimResults = false;
-      recognition.continuous = true;
-
-      recognition.onresult = (event) => {
-        const transcript = event.results[event.results.length - 1][0].transcript.trim().toLowerCase();
-        console.log("Heard:", transcript);
-
-        if (transcript.includes("time")) {
-          speak(`The time is ${getFormattedTime()}`);
-        } else if (
-          transcript.includes("what's in front") ||
-          transcript.includes("what is in front") ||
-          transcript.includes("what do you see") ||
-          transcript.includes("what's around") ||
-          transcript.includes("what is around") ||
-          transcript.includes("describe")
-        ) {
-          speak("Detecting objects in front of you.");
-          describeSurroundingsOnce();
-        }
-      };
-
-      recognition.onerror = (e) => {
-        console.error("Speech recognition error:", e);
-        recognition.stop();
-        setTimeout(() => recognition.start(), 1000);
-      };
-
-      recognition.onend = () => {
-        recognition.start();
-      };
-
-      recognition.start();
-    }
-
-    async function startApp() {
-      try {
-        speak("Initializing, please wait.");
-        model = await cocoSsd.load();
-        await setupCamera();
-        video.play();
-        speak("System is ready. You can ask me the time or what's in front of you.");
-        detectFrame();
-        speakTimeEveryMinute();
-        startVoiceRecognition();
-      } catch (err) {
+      })
+      .catch(err => {
+        alert("Camera access denied!");
         console.error(err);
+      });
+
+    async function sendFrameToBackend() {
+
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      const blob = await new Promise(resolve =>
+        canvas.toBlob(resolve, "image/jpeg")
+      );
+
+      const formData = new FormData();
+      formData.append("file", blob);
+
+      try {
+        const response = await fetch("http://127.0.0.1:8000/detect", {
+          method: "POST",
+          body: formData
+        });
+
+        const data = await response.json();
+
+        if (data.status === "success") {
+
+          const narration = data.narration;
+          narrationBox.innerText = narration;
+
+          
+          speechSynthesis.cancel();
+
+          const speech = new SpeechSynthesisUtterance(narration);
+          speech.rate = 1;
+          speech.pitch = 1;
+
+          speechSynthesis.speak(speech);
+        }
+
+      } catch (error) {
+        console.error("Error:", error);
       }
     }
 
-    window.addEventListener('DOMContentLoaded', startApp);
+    function startDetection() {
+
+      if (detecting) return;
+
+      detecting = true;
+
+      
+      setInterval(() => {
+        sendFrameToBackend();
+      }, 3000);
+    }
+
   </script>
+
 </body>
+
 </html>
